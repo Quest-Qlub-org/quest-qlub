@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vite-plus/test"
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { AuthWeakPasswordError } from "@supabase/supabase-js";
+import type { User } from "@supabase/supabase-js";
 import { SecuritySettingsSection } from "./SecuritySettingsSection";
 import { supabase } from "../../supabase";
 import { setNativeValue } from "../../test/test-utils";
@@ -19,6 +20,7 @@ describe("SecuritySettingsSection - Password Change", () => {
     document.body.appendChild(container);
     root = createRoot(container);
     vi.clearAllMocks();
+    window.history.replaceState(null, "", "/");
 
     vi.spyOn(supabase.auth.mfa, "listFactors").mockResolvedValue({
       data: { all: [], totp: [] },
@@ -199,5 +201,285 @@ describe("SecuritySettingsSection - Password Change", () => {
     expect(unenrollSpy).toHaveBeenCalledWith({ factorId: "totp-2" });
     expect(mockShowToast).toHaveBeenCalledWith("2段階認証の解除中にエラーが発生しました");
     expect(disableBtn.disabled).toBe(false);
+  });
+});
+
+describe("SecuritySettingsSection - Email Change", () => {
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot> | null = null;
+  const mockShowToast = vi.fn();
+
+  const currentEmail = "current@example.com";
+
+  const buildUser = (overrides: Partial<User> = {}): User =>
+    ({
+      id: "user-1",
+      email: currentEmail,
+      new_email: null,
+      identities: [{ provider: "email" }],
+      app_metadata: { provider: "email", providers: ["email"] },
+      ...overrides,
+    }) as unknown as User;
+
+  const submitEmailForm = async () => {
+    const form = container.querySelector<HTMLFormElement>(
+      '[data-testid="email-change-card"] form',
+    )!;
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+  };
+
+  const setEmailInput = (value: string) => {
+    const input = container.querySelector<HTMLInputElement>('[data-testid="new-email-input"]')!;
+    act(() => {
+      setNativeValue(input, value);
+    });
+    return input;
+  };
+
+  beforeEach(() => {
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    vi.clearAllMocks();
+    window.history.replaceState(null, "", "/");
+
+    vi.spyOn(supabase.auth.mfa, "listFactors").mockResolvedValue({
+      data: { all: [], totp: [] },
+      error: null,
+    } as any);
+    vi.spyOn(supabase, "rpc").mockResolvedValue({ data: null, error: null } as any);
+  });
+
+  afterEach(() => {
+    if (root) {
+      act(() => {
+        root!.unmount();
+      });
+      root = null;
+    }
+    if (container.parentNode) {
+      document.body.removeChild(container);
+    }
+    window.history.replaceState(null, "", "/");
+    vi.restoreAllMocks();
+  });
+
+  it("renders the email change card above the password change card with the current email", async () => {
+    await act(async () => {
+      root!.render(
+        <SecuritySettingsSection
+          user={buildUser()}
+          currentEmail={currentEmail}
+          showToast={mockShowToast}
+        />,
+      );
+    });
+
+    const cardIds = Array.from(
+      container.querySelectorAll(
+        '[data-testid="email-change-card"], [data-testid="password-change-card"]',
+      ),
+    ).map((el) => el.getAttribute("data-testid"));
+
+    expect(cardIds).toEqual(["email-change-card", "password-change-card"]);
+    expect(container.textContent).toContain("メールアドレス変更");
+    expect(container.textContent).toContain("非公開");
+    expect(container.querySelector('[data-testid="current-email"]')?.textContent).toBe(
+      currentEmail,
+    );
+  });
+
+  it("shows validation errors and does not call updateUser", async () => {
+    const updateUserSpy = vi.spyOn(supabase.auth, "updateUser");
+    await act(async () => {
+      root!.render(<SecuritySettingsSection user={buildUser()} showToast={mockShowToast} />);
+    });
+
+    // 現在のメールアドレスと同一（大文字小文字を無視）
+    const input = setEmailInput("CURRENT@Example.com");
+    await submitEmailForm();
+
+    let alert = container.querySelector('[data-testid="email-error-message"]');
+    expect(alert?.getAttribute("role")).toBe("alert");
+    expect(alert?.textContent).toBe("現在登録されているメールアドレスと同じです");
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    expect(input.getAttribute("aria-describedby")).toBe("email-change-error");
+
+    // 不正な形式
+    setEmailInput("invalid-email");
+    await submitEmailForm();
+
+    alert = container.querySelector('[data-testid="email-error-message"]');
+    expect(alert?.textContent).toBe("有効なメールアドレスを入力してください");
+    expect(updateUserSpy).not.toHaveBeenCalled();
+  });
+
+  it("sends a confirmation email and shows the pending state", async () => {
+    const updateUserMock = vi.fn().mockResolvedValue({
+      data: { user: { new_email: "next@example.com" } },
+      error: null,
+    });
+    vi.spyOn(supabase.auth, "updateUser").mockImplementation(updateUserMock);
+
+    await act(async () => {
+      root!.render(<SecuritySettingsSection user={buildUser()} showToast={mockShowToast} />);
+    });
+
+    const input = setEmailInput("  next@example.com  ");
+    await submitEmailForm();
+
+    expect(updateUserMock).toHaveBeenCalledWith(
+      { email: "next@example.com" },
+      { emailRedirectTo: `${window.location.origin}/settings` },
+    );
+    expect(container.querySelector('[data-testid="email-change-pending"]')?.textContent).toContain(
+      "next@example.com",
+    );
+    expect(input.value).toBe("");
+    expect(mockShowToast).toHaveBeenCalledWith(
+      "確認メールを送信しました。メール内のリンクをクリックして変更を完了してください",
+    );
+  });
+
+  it("localizes duplicate-email and rate-limit Auth errors", async () => {
+    await act(async () => {
+      root!.render(<SecuritySettingsSection user={buildUser()} showToast={mockShowToast} />);
+    });
+
+    vi.spyOn(supabase.auth, "updateUser").mockResolvedValueOnce({
+      data: { user: null },
+      error: {
+        name: "AuthApiError",
+        message: "A user with this email address has already been registered",
+        code: "email_exists",
+        status: 422,
+      } as any,
+    });
+    setEmailInput("taken@example.com");
+    await submitEmailForm();
+
+    expect(container.querySelector('[data-testid="email-error-message"]')?.textContent).toBe(
+      "このメールアドレスはすでに使用されています",
+    );
+    expect(mockShowToast).toHaveBeenCalledWith("このメールアドレスはすでに使用されています");
+
+    vi.spyOn(supabase.auth, "updateUser").mockResolvedValueOnce({
+      data: { user: null },
+      error: {
+        name: "AuthApiError",
+        message: "For security purposes, you can only request this after 55 seconds.",
+        code: "over_email_send_rate_limit",
+        status: 429,
+      } as any,
+    });
+    setEmailInput("again@example.com");
+    await submitEmailForm();
+
+    expect(container.querySelector('[data-testid="email-error-message"]')?.textContent).toBe(
+      "短時間に複数回送信されたため一時的に制限されています。しばらくしてから再度お試しください",
+    );
+  });
+
+  it("warns Google-only accounts but still allows the change", async () => {
+    const googleUser = buildUser({
+      email: "google-user@example.com",
+      identities: [{ provider: "google" }] as any,
+      app_metadata: { provider: "google", providers: ["google"] },
+    });
+    const updateUserMock = vi
+      .fn()
+      .mockResolvedValue({ data: { user: { new_email: "another@example.com" } }, error: null });
+    vi.spyOn(supabase.auth, "updateUser").mockImplementation(updateUserMock);
+
+    await act(async () => {
+      root!.render(<SecuritySettingsSection user={googleUser} showToast={mockShowToast} />);
+    });
+
+    expect(container.textContent).toContain(
+      "ここでメールアドレスを変更しても Google アカウント側のメールアドレスは変更されません",
+    );
+
+    setEmailInput("another@example.com");
+    await submitEmailForm();
+
+    expect(updateUserMock).toHaveBeenCalledWith(
+      { email: "another@example.com" },
+      { emailRedirectTo: `${window.location.origin}/settings` },
+    );
+  });
+
+  it("reports a partially confirmed email change and cleans up the URL", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/settings?tab=security#message=Confirmation+link+accepted.+Please+proceed&type=email_change",
+    );
+
+    await act(async () => {
+      root!.render(<SecuritySettingsSection user={buildUser()} showToast={mockShowToast} />);
+    });
+
+    const notice = container.querySelector('[data-testid="email-change-redirect-notice"]');
+    expect(notice?.textContent).toContain("もう一方のメールアドレスに届いた確認リンクもクリック");
+    expect(notice?.getAttribute("role")).toBe("status");
+    expect(mockShowToast).toHaveBeenCalledWith(
+      "確認を受け付けました。もう一方のメールアドレスに届いた確認リンクもクリックすると変更が完了します。",
+    );
+    expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe("?tab=security");
+  });
+
+  it("reports an expired confirmation link and cleans up the URL", async () => {
+    window.history.replaceState(
+      null,
+      "",
+      "/settings#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid",
+    );
+
+    await act(async () => {
+      root!.render(<SecuritySettingsSection user={buildUser()} showToast={mockShowToast} />);
+    });
+
+    const notice = container.querySelector('[data-testid="email-change-redirect-notice"]');
+    expect(notice?.textContent).toBe(
+      "確認リンクの有効期限が切れているか無効です。再度メールアドレス変更をお試しください。",
+    );
+    expect(notice?.getAttribute("role")).toBe("alert");
+    expect(window.location.hash).toBe("");
+    expect(window.location.search).toBe("");
+  });
+
+  it("syncs pending email when user.new_email arrives asynchronously and clears it once confirmed", async () => {
+    await act(async () => {
+      root!.render(<SecuritySettingsSection user={buildUser()} showToast={mockShowToast} />);
+    });
+    expect(container.querySelector('[data-testid="email-change-pending"]')).toBeNull();
+
+    await act(async () => {
+      root!.render(
+        <SecuritySettingsSection
+          user={buildUser({ new_email: "async-next@example.com" })}
+          showToast={mockShowToast}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="email-change-pending"]')?.textContent).toContain(
+      "async-next@example.com",
+    );
+
+    await act(async () => {
+      root!.render(
+        <SecuritySettingsSection
+          user={buildUser({ email: "async-next@example.com", new_email: undefined })}
+          showToast={mockShowToast}
+        />,
+      );
+    });
+    expect(container.querySelector('[data-testid="email-change-pending"]')).toBeNull();
+    expect(container.querySelector('[data-testid="current-email"]')?.textContent).toBe(
+      "async-next@example.com",
+    );
   });
 });

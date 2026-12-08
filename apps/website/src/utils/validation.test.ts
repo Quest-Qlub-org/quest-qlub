@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vite-plus/test";
 import {
   validateContactForm,
+  validateEmailChange,
   validatePassword,
   normalizeHandle,
   normalizeXAccount,
@@ -53,6 +54,53 @@ describe("validateContactForm", () => {
     ).toBe(false);
     expect(validateContactForm({ ...validInput, name: "Taro\nYamada" }).isValid).toBe(false);
     expect(validateContactForm({ ...validInput, subject: "Test\r\nSubject" }).isValid).toBe(false);
+  });
+});
+
+describe("validateEmailChange", () => {
+  it("accepts a valid email and trims surrounding whitespace", () => {
+    const result = validateEmailChange("  new-address@example.com  ", "old@example.com");
+    expect(result.isValid).toBe(true);
+    expect(result.normalizedEmail).toBe("new-address@example.com");
+    expect(result.error).toBeUndefined();
+  });
+
+  it("rejects empty or whitespace-only input", () => {
+    expect(validateEmailChange("").error).toBe("メールアドレスを入力してください");
+    expect(validateEmailChange("   ").error).toBe("メールアドレスを入力してください");
+    expect(validateEmailChange("", "current@example.com").isValid).toBe(false);
+  });
+
+  it("rejects invalid email formats", () => {
+    for (const email of ["invalid-email", "@no-user.com", "no-domain@", "spaces in@email.com"]) {
+      const result = validateEmailChange(email);
+      expect(result.isValid).toBe(false);
+      expect(result.error).toBe("有効なメールアドレスを入力してください");
+    }
+  });
+
+  it("rejects CRLF header injection vectors", () => {
+    const result = validateEmailChange("victim@example.com\r\nBcc: evil@attacker.com");
+    expect(result.isValid).toBe(false);
+    expect(result.error).toBe("有効なメールアドレスを入力してください");
+  });
+
+  it("rejects addresses longer than 254 characters", () => {
+    const tooLong = `${"a".repeat(246)}@example.com`;
+    expect(tooLong.length).toBe(258);
+    expect(validateEmailChange(tooLong).isValid).toBe(false);
+    expect(validateEmailChange(`${"a".repeat(242)}@example.com`).isValid).toBe(true);
+  });
+
+  it("rejects the current email case-insensitively", () => {
+    const result = validateEmailChange("Current@Example.com", "current@example.com");
+    expect(result.isValid).toBe(false);
+    expect(result.error).toBe("現在登録されているメールアドレスと同じです");
+  });
+
+  it("accepts any address when no current email is known", () => {
+    expect(validateEmailChange("any@example.com", null).isValid).toBe(true);
+    expect(validateEmailChange("any@example.com", undefined).isValid).toBe(true);
   });
 });
 

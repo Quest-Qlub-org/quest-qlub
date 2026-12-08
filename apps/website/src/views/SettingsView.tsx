@@ -14,6 +14,7 @@ export const SettingsView = () => {
   const navigate = useNavigate();
   const {
     profile,
+    user,
     setProfile,
     userRole,
     setWriters,
@@ -92,7 +93,11 @@ export const SettingsView = () => {
           />
 
           {/* セキュリティ設定（TOTP, パスキー, バックアップコード） */}
-          <SecuritySettingsSection showToast={showToast} />
+          <SecuritySettingsSection
+            user={user}
+            currentEmail={user?.email ?? profile?.email ?? ""}
+            showToast={showToast}
+          />
         </>
       )}
 
