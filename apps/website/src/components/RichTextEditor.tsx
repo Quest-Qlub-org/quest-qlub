@@ -8,9 +8,20 @@ import { Color } from "@tiptap/extension-color";
 import FontFamily from "@tiptap/extension-font-family";
 import Placeholder from "@tiptap/extension-placeholder";
 import TextAlign from "@tiptap/extension-text-align";
-import { Extension, Node as TipTapNode, mergeAttributes } from "@tiptap/core";
+import { Extension } from "@tiptap/core";
 import { useEffect, useCallback, useRef, useState, useMemo } from "react";
 import { useFocusTrap } from "../hooks/useFocusTrap";
+import SpeechBubbleModal from "./editor/SpeechBubbleModal";
+import {
+  CustomFrame,
+  SpeechBubble,
+  exitBlockNode,
+  type SpeechBubbleAttrs,
+  type SpeechBubbleSpeaker,
+} from "./editor/editorExtensions";
+
+export { CustomFrame, SpeechBubble };
+export type { SpeechBubbleSpeaker };
 import {
   Bold,
   Italic,
@@ -30,6 +41,8 @@ import {
   Redo2,
   Eraser,
   CornerDownLeft,
+  MessageSquareQuote,
+  ArrowLeftRight,
   Upload,
   Loader2,
   X,
@@ -71,98 +84,12 @@ const FontSize = Extension.create({
   },
 });
 
-export const CustomFrame = TipTapNode.create({
-  name: "customFrame",
-  group: "block",
-  content: "block+",
-  defining: true,
-  addAttributes() {
-    return {
-      type: {
-        default: "theme",
-        parseHTML: (element) => element.getAttribute("data-type") || "theme",
-        renderHTML: (attributes) => ({ "data-type": attributes.type }),
-      },
-    };
-  },
-  parseHTML() {
-    return [
-      {
-        tag: "div[data-type]",
-        contentElement: (node) => {
-          const el = node as HTMLElement;
-          return (el.querySelector(".custom-frame-body") as HTMLElement) || el;
-        },
-      },
-    ];
-  },
-  renderHTML({ node, HTMLAttributes }) {
-    const type = node.attrs.type;
-    let className = "custom-frame rounded-r-xl ";
-    let title = "";
-    if (type === "theme") {
-      className += "custom-frame-theme";
-      title = "📌 テーマ";
-    } else if (type === "verification") {
-      className += "custom-frame-verification";
-      title = "🔍 検証";
-    } else if (type === "summary") {
-      className += "custom-frame-summary";
-      title = "💡 まとめ";
-    } else if (type === "note") {
-      className += "custom-frame-note";
-      title = "📝 補足・注意";
-    }
-    return [
-      "div",
-      mergeAttributes(HTMLAttributes, { class: className }),
-      ["div", { class: "custom-frame-title", contenteditable: "false" }, title],
-      ["div", { class: "custom-frame-body" }, 0],
-    ];
-  },
-  addCommands() {
-    return {
-      setCustomFrame:
-        (type: string) =>
-        ({ editor, commands }: any) => {
-          if (editor.isActive(this.name)) {
-            return commands.updateAttributes(this.name, { type });
-          }
-          return commands.wrapIn(this.name, { type });
-        },
-      unsetCustomFrame:
-        () =>
-        ({ commands }: any) => {
-          return commands.lift(this.name);
-        },
-      toggleCustomFrame:
-        (type: string) =>
-        ({ editor, commands }: any) => {
-          if (editor.isActive(this.name, { type })) {
-            return commands.lift(this.name);
-          }
-          if (editor.isActive(this.name)) {
-            return commands.updateAttributes(this.name, { type });
-          }
-          return commands.wrapIn(this.name, { type });
-        },
-    } as any;
-  },
-  addKeyboardShortcuts() {
-    return {
-      "Mod-Enter": () => {
-        if (!this.editor.isActive(this.name)) return false;
-        return this.editor.chain().focus().exitCode().lift(this.name).run();
-      },
-    };
-  },
-});
-
 interface Props {
   content: string;
   onChange: (html: string) => void;
   placeholder?: string;
   onUploadImage?: (file: File) => Promise<string | null>;
+  speakers?: SpeechBubbleSpeaker[];
 }
 
 const FONT_SIZES = ["12", "14", "16", "18", "20", "24", "28", "32", "36", "48"];
@@ -187,7 +114,13 @@ const COLORS: { hex: string; label: string }[] = [
   { hex: "#EC4899", label: "ピンク" },
 ];
 
-export default function RichTextEditor({ content, onChange, placeholder, onUploadImage }: Props) {
+export default function RichTextEditor({
+  content,
+  onChange,
+  placeholder,
+  onUploadImage,
+  speakers,
+}: Props) {
   const [showColorPicker, setShowColorPicker] = useState(false);
   const [showLinkInput, setShowLinkInput] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
@@ -197,6 +130,9 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
   const [imageAlt, setImageAlt] = useState("");
   const [imageError, setImageError] = useState("");
   const [imageUploading, setImageUploading] = useState(false);
+  const [showBubbleModal, setShowBubbleModal] = useState(false);
+  const [bubbleModalMode, setBubbleModalMode] = useState<"insert" | "edit">("insert");
+  const [bubbleInitial, setBubbleInitial] = useState<Partial<SpeechBubbleAttrs>>({});
   const colorRef = useRef<HTMLDivElement>(null);
 
   const closeLinkModal = useCallback(() => setShowLinkInput(false), []);
@@ -207,8 +143,12 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
   }, []);
   const linkModalRef = useFocusTrap<HTMLDivElement>(showLinkInput, closeLinkModal);
   const imageModalRef = useFocusTrap<HTMLDivElement>(showImageInput, closeImageModal);
+  const closeBubbleModal = useCallback(() => setShowBubbleModal(false), []);
 
   const editor = useEditor({
+    // Tiptap v3 はデフォルトでトランザクション時に再描画しないため、
+    // カーソル移動に応じたツールバーのコンテキスト操作の切り替えを有効化する
+    shouldRerenderOnTransaction: true,
     extensions: [
       StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
       Underline,
@@ -222,6 +162,7 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
       FontFamily,
       FontSize,
       CustomFrame,
+      SpeechBubble,
       TextAlign.configure({ types: ["heading", "paragraph"] }),
       Placeholder.configure({ placeholder: placeholder ?? "本文を入力してください..." }),
     ],
@@ -361,23 +302,54 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
     }
   };
 
-  const exitCustomFrame = useCallback(() => {
+  const exitBlock = useCallback(
+    (nodeName: "customFrame" | "speechBubble") => {
+      if (!editor) return;
+      exitBlockNode(editor, nodeName);
+    },
+    [editor],
+  );
+
+  const toggleBubblePosition = useCallback(() => {
     if (!editor) return;
-    const { state } = editor;
-    const { $from } = state.selection;
-    for (let d = $from.depth; d > 0; d--) {
-      if ($from.node(d).type.name === "customFrame") {
-        const afterPos = $from.after(d);
-        editor
-          .chain()
-          .focus()
-          .insertContentAt(afterPos, { type: "paragraph" })
-          .setTextSelection(afterPos + 1)
-          .run();
-        return;
-      }
-    }
+    const current = editor.getAttributes("speechBubble").position;
+    editor
+      .chain()
+      .focus()
+      .updateAttributes("speechBubble", { position: current === "right" ? "left" : "right" })
+      .run();
   }, [editor]);
+
+  const openBubbleModal = useCallback(
+    (mode: "insert" | "edit") => {
+      if (!editor) return;
+      if (mode === "edit") {
+        const attrs = editor.getAttributes("speechBubble");
+        setBubbleInitial({
+          speakerId: attrs.speakerId ?? "",
+          speakerName: attrs.speakerName ?? "",
+          avatarUrl: attrs.avatarUrl ?? "",
+          position: attrs.position === "right" ? "right" : "left",
+        });
+      } else {
+        setBubbleInitial({ position: "left" });
+      }
+      setBubbleModalMode(mode);
+      setShowBubbleModal(true);
+    },
+    [editor],
+  );
+
+  const applySpeechBubble = useCallback(
+    (attrs: SpeechBubbleAttrs) => {
+      if (!editor) return;
+      const chain = editor.chain().focus() as any;
+      if (bubbleModalMode === "edit") chain.updateSpeechBubble(attrs).run();
+      else chain.setSpeechBubble(attrs).run();
+      setShowBubbleModal(false);
+    },
+    [editor, bubbleModalMode],
+  );
 
   const plainTextStats = useMemo(() => {
     const text = content
@@ -404,6 +376,9 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
         ? "h3"
         : "paragraph";
 
+  // 枠（customFrame）内に吹き出しを置いても操作ボタンが消えないよう独立判定する
+  const isSpeechBubbleActive = editor.isActive("speechBubble");
+
   const activeFrame = editor.isActive("customFrame", { type: "theme" })
     ? "theme"
     : editor.isActive("customFrame", { type: "verification" })
@@ -412,7 +387,9 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
         ? "summary"
         : editor.isActive("customFrame", { type: "note" })
           ? "note"
-          : "";
+          : editor.isActive("customFrame", { type: "plain" })
+            ? "plain"
+            : "";
 
   const activeFontFamily = (editor.getAttributes("textStyle").fontFamily as string) || "";
   const activeFontSize =
@@ -495,18 +472,60 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
           <option value="verification">🔍 検証枠</option>
           <option value="summary">💡 まとめ枠</option>
           <option value="note">📝 補足・注意枠</option>
+          <option value="plain">⬜ シンプル枠（見出しなし）</option>
         </select>
 
         {activeFrame && (
           <button
             type="button"
-            onClick={exitCustomFrame}
+            onClick={() => exitBlock("customFrame")}
             title="枠の外に新しい段落を追加"
             className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors"
           >
             <CornerDownLeft className="w-3.5 h-3.5" />
             <span>枠外へ改行</span>
           </button>
+        )}
+
+        {/* 吹き出し */}
+        <TB
+          onClick={() => openBubbleModal(isSpeechBubbleActive ? "edit" : "insert")}
+          active={isSpeechBubbleActive}
+          title={isSpeechBubbleActive ? "吹き出しを編集" : "吹き出しを挿入"}
+        >
+          <MessageSquareQuote className="w-4 h-4" />
+        </TB>
+
+        {isSpeechBubbleActive && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleBubblePosition}
+              title="左アイコン / 右アイコンを切り替え"
+              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" />
+              <span>左右切替</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => exitBlock("speechBubble")}
+              title="吹き出しの外に新しい段落を追加"
+              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-lg hover:bg-blue-100 dark:hover:bg-blue-900/40 transition-colors"
+            >
+              <CornerDownLeft className="w-3.5 h-3.5" />
+              <span>枠外へ改行</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => editor.chain().focus().lift("speechBubble").run()}
+              title="吹き出しを解除して通常の段落に戻す"
+              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-bold bg-white dark:bg-gray-700 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-600 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-600 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>吹き出し解除</span>
+            </button>
+          </div>
         )}
 
         {/* フォント種類 */}
@@ -953,6 +972,17 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
         </div>
       )}
 
+      {/* 吹き出し設定モーダル */}
+      <SpeechBubbleModal
+        open={showBubbleModal}
+        mode={bubbleModalMode}
+        initial={bubbleInitial}
+        speakers={speakers}
+        onUploadImage={onUploadImage}
+        onClose={closeBubbleModal}
+        onSubmit={applySpeechBubble}
+      />
+
       <style>{`
         .ProseMirror p.is-editor-empty:first-child::before {
           content: attr(data-placeholder);
@@ -969,7 +999,11 @@ export default function RichTextEditor({ content, onChange, placeholder, onUploa
       {/* ステータスフッター（文字数・読了目安） */}
       <div className="border-t border-gray-100 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-800/70 px-4 py-2 rounded-b-2xl flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
         <span>
-          {activeFrame ? "💡 枠内編集中（Ctrl+Enter または「枠外へ改行」で枠を出られます）" : ""}
+          {isSpeechBubbleActive
+            ? "💬 吹き出し内編集中（Ctrl+Enter または「枠外へ改行」で抜けられます）"
+            : activeFrame
+              ? "💡 枠内編集中（Ctrl+Enter または「枠外へ改行」で枠を出られます）"
+              : ""}
         </span>
         <div className="flex items-center gap-4 font-medium">
           <span>文字数: {plainTextStats.charCount.toLocaleString()} 文字</span>

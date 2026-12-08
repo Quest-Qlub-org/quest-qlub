@@ -31,8 +31,12 @@ const ALLOWED_ATTR = [
   "style",
   "target",
   "rel",
-  "data-type", // CustomFrameの種類属性
-  "contenteditable", // CustomFrameタイトルの読み取り専用制御（"false" のみ許可）
+  "data-type", // CustomFrame / SpeechBubble の種類属性
+  "data-speaker-id", // SpeechBubble の話者ID（メンバー選択時）
+  "data-speaker-name", // SpeechBubble の話者名（スナップショット）
+  "data-position", // SpeechBubble の左右配置
+  "aria-hidden", // SpeechBubble のイニシャルアイコン装飾用
+  "contenteditable", // CustomFrameタイトル・SpeechBubbleアバターの読み取り専用制御（"false" のみ許可）
 ];
 
 const SAFE_CSS_PROPERTIES = new Set([
@@ -128,6 +132,17 @@ const ALLOWED_CLASSES = new Set([
   "custom-frame-note",
   "custom-frame-title",
   "custom-frame-body",
+  // TipTap CustomFrame (plain: 見出しなしシンプル枠)
+  "custom-frame-plain",
+  // TipTap SpeechBubble
+  "speech-bubble",
+  "speech-bubble-left",
+  "speech-bubble-right",
+  "speech-bubble-avatar",
+  "speech-bubble-avatar-img",
+  "speech-bubble-avatar-fallback",
+  "speech-bubble-name",
+  "speech-bubble-body",
   "frame-title",
   "frame-content",
   "rounded-r-xl",
