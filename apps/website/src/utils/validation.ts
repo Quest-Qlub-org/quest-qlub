@@ -35,6 +35,27 @@ export function validateContactForm(input: ContactFormInput): {
   return { isValid: true };
 }
 
+export function validateEmailChange(
+  nextEmail: string,
+  currentEmail?: string | null,
+): {
+  isValid: boolean;
+  normalizedEmail?: string;
+  error?: string;
+} {
+  const normalized = nextEmail.trim();
+  if (!normalized) {
+    return { isValid: false, error: "メールアドレスを入力してください" };
+  }
+  if (/[\r\n]/.test(normalized) || normalized.length > 254 || !EMAIL_REGEX.test(normalized)) {
+    return { isValid: false, error: "有効なメールアドレスを入力してください" };
+  }
+  if (currentEmail && normalized.toLowerCase() === currentEmail.trim().toLowerCase()) {
+    return { isValid: false, error: "現在登録されているメールアドレスと同じです" };
+  }
+  return { isValid: true, normalizedEmail: normalized };
+}
+
 export function normalizeHandle(raw: string | null | undefined): string {
   if (!raw) return "";
   return raw

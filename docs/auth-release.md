@@ -21,3 +21,13 @@ Sudo Mode は認証済みセッションで発行したチャレンジと、そ�
 先に検証環境でマイグレーションとクライアントを揃えて適用する。`supabase/tests/sudo_authorization.sql` を `psql -v ON_ERROR_STOP=1 -f` で実行し、ライター・編集長それぞれで管理画面に入り、操作成功、離脱後の再認証、タイムアウト、ログアウト後の拒否を確認する。最後に MFA を登録した編集長でも同じ操作を確認する。
 
 本番では `prepare_server_sudo` で再認証用 RPC を先に追加する。次に管理画面のクライアントを切り替え、新しいクライアントを配信してから `require_server_sudo_for_management` で管理操作の再認証を必須にする。切り替え前から開いていた管理画面は再読み込みしてから操作する。
+
+## メールアドレス変更
+
+設定画面（`/settings`）のセキュリティ設定から、確認メールベースのメールアドレス変更を実行できる。変更リクエストは `supabase.auth.updateUser({ email }, { emailRedirectTo: "<origin>/settings" })` を使うため、リリース前に以下を確認する。
+
+1. Authentication → URL Configuration → **Redirect URLs** に、対象環境の `<origin>/settings`（例: `https://quest-qlub.vercel.app/settings`）を追加する。ワイルドカードで運用している場合は `https://<host>/**` が許可されていることを確認する。未許可の場合、確認メールのリンクは Site URL へ戻り、変更完了メッセージが表示されない。
+2. Authentication → Sign In / Providers → Email の **Secure email change** の状態を記録する。有効時は現在のアドレスと新しいアドレスの両方に確認メールが届き、両方のリンクを開くと確定する。無効時は新しいアドレスのみ確認する。UI はどちらの設定でも 1 通目のみ確認した状態（`#message=Confirmation link accepted...`）を案内する。
+3. `20261208103500_sync_profile_email_on_auth_update.sql` を適用する。`auth.users.email` の確定更新を `public.profiles.email` へ同期する `SECURITY DEFINER` トリガー `on_auth_user_email_updated` が作成される。
+4. 隔離環境で `psql -v ON_ERROR_STOP=1 -f supabase/tests/profile_email_sync.sql` を実行し、同期・`authenticated` からの関数実行拒否・`profiles.email` の直接更新拒否を確認する。
+5. 編集長アカウントで `/editor-dash/writers` を開き、変更後のメールアドレスが管理画面にも反映されていることを確認する。

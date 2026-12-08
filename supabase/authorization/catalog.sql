@@ -79,6 +79,7 @@ entries AS (
     AND (EXISTS (SELECT FROM app_tables AS t WHERE t.oid = c.oid AND t.nspname <> 'storage')
       OR (n.nspname = 'auth' AND (c.relname, g.tgname) IN (
         ('users', 'on_auth_user_created'),
+        ('users', 'on_auth_user_email_updated'),
         ('mfa_factors', 'trg_invalidate_backup_codes_on_factor_removal')
       )))
 )

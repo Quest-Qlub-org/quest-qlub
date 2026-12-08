@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { MfaEnrollModal } from "../../components/MfaEnrollModal";
+import type { User } from "@supabase/supabase-js";
+import { EmailChangeCard } from "./security/EmailChangeCard";
 import { useFocusTrap } from "../../hooks/useFocusTrap";
 import { validatePassword } from "../../utils/validation";
 import { getPasswordAuthErrorMessage } from "../../utils/passwordAuthErrors";
@@ -34,7 +36,15 @@ type PasskeyItem = {
   last_used_at?: string;
 };
 
-export function SecuritySettingsSection({ showToast }: { showToast: (msg: string) => void }) {
+export function SecuritySettingsSection({
+  showToast,
+  user,
+  currentEmail,
+}: {
+  showToast: (msg: string) => void;
+  user?: User | null;
+  currentEmail?: string;
+}) {
   const [totpFactors, setTotpFactors] = useState<FactorItem[]>([]);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -279,6 +289,9 @@ export function SecuritySettingsSection({ showToast }: { showToast: (msg: string
       </div>
 
       <div className="p-4 space-y-6">
+        {/* メールアドレス変更 */}
+        <EmailChangeCard user={user} currentEmail={currentEmail} showToast={showToast} />
+
         {/* パスワード変更 */}
         <div
           data-testid="password-change-card"
