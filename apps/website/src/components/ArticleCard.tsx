@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import type { Article } from "../types";
 import { useApp } from "../context/AppContext";
@@ -21,6 +22,15 @@ export const ArticleCard = ({
     teamMembers?.find((w) => w.id === article.writerId) ??
     knownProfiles?.[article.writerId];
   const isFav = favorites?.includes(article.id) ?? false;
+  const rawAvatarUrl = writer?.avatar_url?.trim() ?? "";
+  const safeAvatarUrl =
+    rawAvatarUrl &&
+    (/^https?:\/\//i.test(rawAvatarUrl) ||
+      (rawAvatarUrl.startsWith("/") && !rawAvatarUrl.startsWith("//")))
+      ? rawAvatarUrl
+      : null;
+  const [failedAvatarUrl, setFailedAvatarUrl] = useState<string | null>(null);
+  const showAvatarImage = Boolean(safeAvatarUrl && failedAvatarUrl !== safeAvatarUrl);
   const color = getThumbnailColor(article.thumbnailColor ?? null);
   const formattedDate = formatArticleDate(article.createdAt);
   const articlePath = `/articles/${article.id}`;
@@ -77,8 +87,20 @@ export const ArticleCard = ({
         </h3>
         <div className="flex items-center justify-between mt-2 pt-1">
           <div className="flex items-center gap-2 min-w-0 flex-1 mr-2 text-xs text-gray-500 dark:text-gray-400">
-            <span className="flex items-center gap-1 truncate">
-              <CustomUserIcon className="w-4 h-4 shrink-0" />{" "}
+            <span className="flex items-center gap-1.5 truncate">
+              {showAvatarImage && safeAvatarUrl ? (
+                <img
+                  data-testid="article-card-avatar"
+                  src={safeAvatarUrl}
+                  alt=""
+                  loading="lazy"
+                  decoding="async"
+                  onError={() => setFailedAvatarUrl(safeAvatarUrl)}
+                  className="w-5 h-5 rounded-full object-cover shrink-0 border border-gray-200 dark:border-gray-600"
+                />
+              ) : (
+                <CustomUserIcon className="w-4 h-4 shrink-0" />
+              )}
               <span className="truncate">
                 {writer?.display_name ?? (writer?.username ? `@${writer.username}` : "名称未設定")}
               </span>
