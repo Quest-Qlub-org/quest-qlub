@@ -268,6 +268,129 @@ describe("ArticleCard", () => {
     expect(container.textContent).not.toContain("共同執筆");
   });
 
+  describe("author avatar", () => {
+    const avatarUrl = "https://example.com/avatar.png";
+
+    function getAvatarImage() {
+      return container.querySelector<HTMLImageElement>('[data-testid="article-card-avatar"]');
+    }
+
+    function getFallbackUserIcon() {
+      // 著者行（flex + truncate）内の装飾 img（CustomUserIcon）を取得する
+      // カード全体にはサムネイルの LogoIcon やお気に入り星アイコンも存在するため、著者行に限定する
+      const authorRow = container.querySelector<HTMLElement>("span.flex.truncate");
+      return authorRow?.querySelector<HTMLImageElement>('img[aria-hidden="true"]') ?? null;
+    }
+
+    it("renders the writer avatar image resolved from writers with expected attributes", () => {
+      const mockWriter = createTestProfile({ id: "writer-avatar", avatar_url: avatarUrl });
+      const mockArticle = createTestArticle({ id: "art-avatar", writerId: "writer-avatar" });
+
+      setupAppMock({ writers: [mockWriter] });
+      renderCard(<ArticleCard article={mockArticle} />);
+
+      const avatar = getAvatarImage();
+      expect(avatar).not.toBeNull();
+      expect(avatar?.getAttribute("src")).toBe(avatarUrl);
+      expect(avatar?.getAttribute("alt")).toBe("");
+      expect(avatar?.getAttribute("loading")).toBe("lazy");
+      expect(avatar?.getAttribute("decoding")).toBe("async");
+      expect(avatar?.classList.contains("rounded-full")).toBe(true);
+      expect(avatar?.classList.contains("object-cover")).toBe(true);
+      expect(avatar?.classList.contains("w-5")).toBe(true);
+      expect(avatar?.classList.contains("h-5")).toBe(true);
+      // フォールバックの人型アイコンは描画されない
+      expect(getFallbackUserIcon()).toBeNull();
+      // 著者名はアバターと並んで表示される
+      expect(container.textContent).toContain("テストライター");
+    });
+
+    it("renders the avatar image resolved from teamMembers", () => {
+      const mockWriter = createTestProfile({ id: "writer-tm-avatar", avatar_url: avatarUrl });
+      const mockArticle = createTestArticle({ id: "art-tm-avatar", writerId: "writer-tm-avatar" });
+
+      setupAppMock({ writers: [], teamMembers: [mockWriter] });
+      renderCard(<ArticleCard article={mockArticle} />);
+
+      expect(getAvatarImage()?.getAttribute("src")).toBe(avatarUrl);
+    });
+
+    it("renders the avatar image resolved from knownProfiles", () => {
+      const mockWriter = createTestProfile({ id: "writer-known-avatar", avatar_url: avatarUrl });
+      const mockArticle = createTestArticle({
+        id: "art-known-avatar",
+        writerId: "writer-known-avatar",
+      });
+
+      setupAppMock({ writers: [], knownProfiles: { "writer-known-avatar": mockWriter } });
+      renderCard(<ArticleCard article={mockArticle} />);
+
+      expect(getAvatarImage()?.getAttribute("src")).toBe(avatarUrl);
+    });
+
+    it("accepts root-relative avatar paths", () => {
+      const mockWriter = createTestProfile({ id: "writer-rel-avatar", avatar_url: "/avatar.png" });
+      const mockArticle = createTestArticle({
+        id: "art-rel-avatar",
+        writerId: "writer-rel-avatar",
+      });
+
+      setupAppMock({ writers: [mockWriter] });
+      renderCard(<ArticleCard article={mockArticle} />);
+
+      expect(getAvatarImage()?.getAttribute("src")).toBe("/avatar.png");
+    });
+
+    it("falls back to CustomUserIcon when avatar_url is null", () => {
+      const mockWriter = createTestProfile({ id: "writer-no-avatar", avatar_url: null });
+      const mockArticle = createTestArticle({ id: "art-no-avatar", writerId: "writer-no-avatar" });
+
+      setupAppMock({ writers: [mockWriter] });
+      renderCard(<ArticleCard article={mockArticle} />);
+
+      expect(getAvatarImage()).toBeNull();
+      expect(getFallbackUserIcon()).not.toBeNull();
+    });
+
+    it("falls back to CustomUserIcon when avatar_url uses an unsafe scheme", () => {
+      const mockWriter = createTestProfile({
+        id: "writer-bad-avatar",
+        avatar_url: "javascript:alert(1)",
+      });
+      const mockArticle = createTestArticle({
+        id: "art-bad-avatar",
+        writerId: "writer-bad-avatar",
+      });
+
+      setupAppMock({ writers: [mockWriter] });
+      renderCard(<ArticleCard article={mockArticle} />);
+
+      expect(getAvatarImage()).toBeNull();
+      expect(getFallbackUserIcon()).not.toBeNull();
+    });
+
+    it("falls back to CustomUserIcon when the avatar image fails to load", () => {
+      const mockWriter = createTestProfile({ id: "writer-err-avatar", avatar_url: avatarUrl });
+      const mockArticle = createTestArticle({
+        id: "art-err-avatar",
+        writerId: "writer-err-avatar",
+      });
+
+      setupAppMock({ writers: [mockWriter] });
+      renderCard(<ArticleCard article={mockArticle} />);
+
+      const avatar = getAvatarImage();
+      expect(avatar).not.toBeNull();
+
+      act(() => {
+        avatar!.dispatchEvent(new Event("error"));
+      });
+
+      expect(getAvatarImage()).toBeNull();
+      expect(getFallbackUserIcon()).not.toBeNull();
+    });
+  });
+
   it("resolves 13th+ writer name from teamMembers or knownProfiles when absent from paginated writers", () => {
     const writer13 = createTestProfile({
       id: "writer-13",

@@ -137,6 +137,59 @@ describe("sanitizeHtml", () => {
     expect(output).not.toContain("top-0");
   });
 
+  it("preserves plain frame class and speech bubble structure", () => {
+    const plain = sanitizeHtml(
+      '<div data-type="plain" class="custom-frame custom-frame-plain"><div class="custom-frame-body"><p>本文</p></div></div>',
+    );
+    expect(plain).toContain("custom-frame-plain");
+    expect(plain).toContain('data-type="plain"');
+    expect(plain).not.toContain("custom-frame-title");
+
+    const bubble = sanitizeHtml(
+      '<div data-type="speech-bubble" data-speaker-id="user-1" data-speaker-name="たろう" data-position="right" class="speech-bubble speech-bubble-right">' +
+        '<div class="speech-bubble-avatar" contenteditable="false">' +
+        '<img src="https://cdn.example.com/a.png" alt="たろう" class="speech-bubble-avatar-img">' +
+        '<span class="speech-bubble-name">たろう</span>' +
+        "</div>" +
+        '<div class="speech-bubble-body"><p>こんにちは</p></div>' +
+        "</div>",
+    );
+    expect(bubble).toContain('data-speaker-id="user-1"');
+    expect(bubble).toContain('data-speaker-name="たろう"');
+    expect(bubble).toContain('data-position="right"');
+    expect(bubble).toContain("speech-bubble speech-bubble-right");
+    expect(bubble).toContain("speech-bubble-avatar-img");
+    expect(bubble).toContain('src="https://cdn.example.com/a.png"');
+    expect(bubble).toContain("speech-bubble-name");
+    expect(bubble).toContain("speech-bubble-body");
+    expect(bubble).toContain("こんにちは");
+  });
+
+  it("keeps aria-hidden fallback avatar span but drops unsafe urls and unknown data attributes", () => {
+    const bubble = sanitizeHtml(
+      '<div data-type="speech-bubble" data-speaker-id="" data-speaker-name="ゲスト" data-position="left" data-evil="x" class="speech-bubble speech-bubble-left overlay">' +
+        '<div class="speech-bubble-avatar" contenteditable="false">' +
+        '<span class="speech-bubble-avatar-fallback" aria-hidden="true">ゲ</span>' +
+        "</div>" +
+        '<div class="speech-bubble-body"><p>本文</p></div>' +
+        "</div>",
+    );
+    expect(bubble).toContain('aria-hidden="true"');
+    expect(bubble).toContain("speech-bubble-avatar-fallback");
+    expect(bubble).not.toContain("data-evil");
+    expect(bubble).not.toContain("overlay");
+    // 未許可の contenteditable="true" は除去される
+    expect(bubble).not.toContain('contenteditable="true"');
+
+    const dangerous = sanitizeHtml(
+      '<div data-type="speech-bubble" class="speech-bubble speech-bubble-left">' +
+        '<div class="speech-bubble-avatar"><img src="javascript:alert(1)" class="speech-bubble-avatar-img"></div>' +
+        '<div class="speech-bubble-body"><p>本文</p></div>' +
+        "</div>",
+    );
+    expect(dangerous).not.toContain("javascript:");
+  });
+
   it("does not mutate hooks on the global DOMPurify singleton", () => {
     const output = DOMPurify.sanitize('<a href="https://example.com">External</a>');
     expect(output).not.toContain("ugc");

@@ -1,7 +1,8 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronLeft, Loader2, Eye, Edit3, Save, Check, Clock, Send } from "lucide-react";
 import RichTextEditor from "../../components/RichTextEditor";
+import type { SpeechBubbleSpeaker } from "../../components/editor/editorExtensions";
 import { supabase } from "../../supabase";
 import { useApp } from "../../context/AppContext";
 import { mapDbArticleToArticle } from "../../types";
@@ -14,7 +15,13 @@ import {
   toDatetimeLocalValue,
   toSafeIsoString,
 } from "../../utils/scheduledArticles";
-import { profileHasRole } from "../../utils/roles";
+import {
+  profileHasRole,
+  getProfileRoles,
+  getRoleLabel,
+  getRoleOrder,
+  isStaffRole,
+} from "../../utils/roles";
 import { updateMetaTags } from "../../utils/seo";
 import {
   buildBaseArticlePayload,
@@ -54,6 +61,9 @@ export const ArticleEditorPage = ({ editingId }: ArticleEditorPageProps) => {
     showToast,
     navigate,
     getFontSizeClass,
+    writers,
+    teamMembers,
+    knownProfiles,
   } = useApp();
   const routerNavigate = useNavigate();
   const currentUserId = profile?.id ?? null;
@@ -243,6 +253,56 @@ export const ArticleEditorPage = ({ editingId }: ArticleEditorPageProps) => {
     }
     return url;
   };
+
+  // 吹き出し話者候補（自分 → 共同執筆者 → チームメンバー → ライター の優先順で重複排除）
+  const speakers = useMemo<SpeechBubbleSpeaker[]>(() => {
+    const byId = new Map<string, SpeechBubbleSpeaker>();
+    const pushProfile = (
+      p: {
+        id?: string;
+        display_name?: string | null;
+        username?: string | null;
+        avatar_url?: string | null;
+        role?: string | null;
+        roles?: string[] | null;
+      } | null,
+    ) => {
+      if (!p?.id || byId.has(p.id)) return;
+      const name = (p.display_name || p.username || "").trim();
+      if (!name) return;
+      // roles 配列が空でも role 列・ローカル上書きへフォールバックする（AGENTS.md 規約）
+      const roles = getProfileRoles(p);
+      const staffRoles = roles
+        .filter((r) => isStaffRole(r))
+        .sort((a, b) => getRoleOrder(a) - getRoleOrder(b));
+      const labelSource = staffRoles.length > 0 ? staffRoles : roles;
+      byId.set(p.id, {
+        id: p.id,
+        name,
+        avatarUrl: p.avatar_url ?? null,
+        roleLabel:
+          labelSource.length > 0
+            ? labelSource.map((r) => getRoleLabel(r)).join("・")
+            : getRoleLabel("viewer"),
+      });
+    };
+
+    pushProfile(profile);
+    const lookup = new Map<string, any>();
+    for (const p of teamMembers ?? []) lookup.set(p.id, p);
+    for (const p of writers ?? []) if (!lookup.has(p.id)) lookup.set(p.id, p);
+    for (const p of Object.values(knownProfiles ?? {})) if (!lookup.has(p.id)) lookup.set(p.id, p);
+
+    const priorityIds = Array.from(
+      new Set([currentUserId, ...collaboratorIds].filter(Boolean) as string[]),
+    );
+    for (const id of priorityIds) pushProfile(lookup.get(id) ?? null);
+    for (const p of teamMembers ?? []) pushProfile(p);
+    for (const p of writers ?? []) pushProfile(p);
+    for (const p of Object.values(knownProfiles ?? {})) pushProfile(p);
+
+    return Array.from(byId.values());
+  }, [profile, currentUserId, collaboratorIds, teamMembers, writers, knownProfiles]);
 
   const addTag = (val: string) => {
     const newTags = val
@@ -892,6 +952,7 @@ export const ArticleEditorPage = ({ editingId }: ArticleEditorPageProps) => {
                   }}
                   placeholder="ここから記事の本文を書き始めましょう..."
                   onUploadImage={handleInlineImageUpload}
+                  speakers={speakers}
                 />
               </div>
             }
